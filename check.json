@@ -1,0 +1,14 @@
+{
+  "command": [
+    "{java}",
+    "-cp",
+    "bin",
+    "Main"
+  ],
+  "sample": "sample.tsv",
+  "invalid": "invalid.tsv",
+  "expected": "Rounds: 4 | Minutes per round: 12 | Conflicts: 2\nRound 2 | team Oar | rows 4,5\nRound 4 | court A | rows 7,8\nTeam\tListed rounds\tListed minutes\tLongest idle\nOar\t3\t36\t1\nReef\t3\t36\t1\nSand\t3\t36\t1\nTide\t4\t48\t0\n",
+  "arguments": [
+    "12"
+  ]
+}
