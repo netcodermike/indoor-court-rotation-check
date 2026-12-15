@@ -1,4 +1,6 @@
 import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -9,13 +11,20 @@ import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 public final class Main {
+    private static final int MAX_ROUNDS = 10_000;
+
     private record Game(int row, String court, String first, String second) {}
 
     private static int positiveInt(String value, int limit, String label) {
         if (!value.matches("[0-9]+")) {
             throw new IllegalArgumentException(label + " must be a positive integer.");
         }
-        int amount = Integer.parseInt(value);
+        int amount;
+        try {
+            amount = Integer.parseInt(value);
+        } catch (NumberFormatException failure) {
+            throw new IllegalArgumentException(label + " must be between 1 and " + limit + ".");
+        }
         if (amount < 1 || amount > limit) {
             throw new IllegalArgumentException(label + " must be between 1 and " + limit + ".");
         }
@@ -24,7 +33,9 @@ public final class Main {
 
     private static Map<Integer, List<Game>> read(Path file) throws IOException {
         var lines = Files.readAllLines(file);
-        if (lines.isEmpty() || !lines.getFirst().equals("round\tcourt\tteam_a\tteam_b")) {
+        String header = lines.isEmpty() ? "" : lines.getFirst();
+        if (header.startsWith("\uFEFF")) header = header.substring(1);
+        if (!header.equals("round\tcourt\tteam_a\tteam_b")) {
             throw new IllegalArgumentException("Use the round, court, team_a, and team_b TSV header.");
         }
         Map<Integer, List<Game>> rounds = new TreeMap<>();
@@ -35,7 +46,7 @@ public final class Main {
                     || row[2].strip().equals(row[3].strip())) {
                 throw new IllegalArgumentException("Row " + line + " requires a court and two distinct teams.");
             }
-            int round = positiveInt(row[0], 10000, "Round on row " + line);
+            int round = positiveInt(row[0], MAX_ROUNDS, "Round on row " + line);
             Game game = new Game(line, row[1].strip(), row[2].strip(), row[3].strip());
             rounds.computeIfAbsent(round, ignored -> new ArrayList<>()).add(game);
         }
@@ -51,10 +62,14 @@ public final class Main {
         }
     }
 
-    private static void audit(Map<Integer, List<Game>> rounds, int duration) {
+    private static void audit(Map<Integer, List<Game>> rounds, int duration, Integer scheduledRounds) {
         Map<String, TreeSet<Integer>> played = new TreeMap<>();
         List<String> conflicts = new ArrayList<>();
-        int totalRounds = rounds.keySet().stream().mapToInt(Integer::intValue).max().orElse(0);
+        int lastRound = rounds.keySet().stream().mapToInt(Integer::intValue).max().orElse(0);
+        if (scheduledRounds != null && scheduledRounds < lastRound) {
+            throw new IllegalArgumentException("Total rounds must include the last listed round (" + lastRound + ").");
+        }
+        int totalRounds = scheduledRounds == null ? lastRound : scheduledRounds;
         for (var entry : rounds.entrySet()) {
             Map<String, List<Integer>> courts = new TreeMap<>();
             Map<String, List<Integer>> teams = new TreeMap<>();
@@ -70,9 +85,10 @@ public final class Main {
             listConflicts(conflicts, "team", round, teams);
         }
 
-        System.out.printf("Rounds: %d | Minutes per round: %d | Conflicts: %d%n", totalRounds, duration, conflicts.size());
-        conflicts.forEach(System.out::println);
-        System.out.println("Team\tListed rounds\tListed minutes\tLongest idle");
+        PrintStream output = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+        output.printf("Rounds: %d | Minutes per round: %d | Conflicts: %d%n", totalRounds, duration, conflicts.size());
+        conflicts.forEach(output::println);
+        output.println("Team\tListed rounds\tListed minutes\tLongest idle");
         for (var entry : played.entrySet()) {
             int previous = 0;
             int idle = 0;
@@ -82,17 +98,18 @@ public final class Main {
             }
             idle = Math.max(idle, totalRounds - previous);
             int count = entry.getValue().size();
-            System.out.printf("%s\t%d\t%d\t%d%n", entry.getKey(), count, count * duration, idle);
+            output.printf("%s\t%d\t%d\t%d%n", entry.getKey(), count, count * duration, idle);
         }
     }
 
     public static void main(String[] args) {
         try {
-            if (args.length != 2) {
-                throw new IllegalArgumentException("Usage: java -cp bin Main games.tsv minutes-per-round");
+            if (args.length != 2 && !(args.length == 4 && args[2].equals("--total-rounds"))) {
+                throw new IllegalArgumentException("Usage: java -cp bin Main games.tsv minutes-per-round [--total-rounds N]");
             }
             int duration = positiveInt(args[1], 1440, "Minutes per round");
-            audit(read(Path.of(args[0])), duration);
+            Integer scheduledRounds = args.length == 4 ? positiveInt(args[3], MAX_ROUNDS, "Total rounds") : null;
+            audit(read(Path.of(args[0])), duration, scheduledRounds);
         } catch (IOException | IllegalArgumentException failure) {
             System.err.println(failure.getMessage());
             System.exit(2);
